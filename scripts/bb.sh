@@ -115,11 +115,13 @@ focus_chrome_window() {
 		echo "bb: Chrome not found at ${CHROME_BIN}" >&2
 		return 1
 	fi
+	"$REPO_ROOT/scripts/configure-agent-chrome-profile.sh" || true
 	"$CHROME_BIN" \
 		--user-data-dir="$PROFILE" \
 		--class="$WM_CLASS" \
 		--no-first-run \
 		--no-default-browser-check \
+		--hide-crash-restore-bubble \
 		"$WELCOME" >/dev/null 2>&1 &
 	sleep 0.5
 	echo "bb: requested focus on Agent Chrome (WM_CLASS=${WM_CLASS})"
@@ -249,12 +251,14 @@ start_chrome() {
 		echo "bb: Chrome not found at ${CHROME_BIN}" >&2
 		return 1
 	fi
+	"$REPO_ROOT/scripts/configure-agent-chrome-profile.sh" || true
 	local -a cmd=(
 		"$CHROME_BIN"
 		--user-data-dir="$PROFILE"
 		--class=BotBrowser
 		--no-first-run
 		--no-default-browser-check
+		--hide-crash-restore-bubble
 		--enable-unsafe-extension-debugging
 		--remote-debugging-port=9333
 		"$WELCOME"

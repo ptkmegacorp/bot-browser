@@ -10,7 +10,7 @@ See [BUILD_PLAN.md](./BUILD_PLAN.md) for product scope, guardrails, and acceptan
 
 **Side panel UI:** dark chat/ledger layout with header model picker, **Agent on/off** switch, **follow active tab** (default) or pin-tab mode, bound-tab summary, in-chat working indicator, streamed messages, Stop while running, and a settings drawer. After backend changes: **`npm run bb redeploy`** (or `bb restart` for a full stack reset), then reload the extension in Chrome.
 
-**Icons / launcher (optional, Linux):** `npm run icons` exports PNGs from `assets/icon.svg`; `npm run install:desktop` installs a user-local hicolor icon and GNOME launcher. The clone path is baked in at install time via `scripts/launch-bot-browser.sh`. Start the app from your desktop environment or `bash scripts/launch-bot-browser.sh` so Chrome is not tied to a short-lived IDE shell. For a full stack restart from a terminal, `npm run bb restart` is equivalent and easier for scripts.
+**Icons / launcher (optional, Linux):** `npm run icons` exports PNGs from `assets/icon.svg`; `npm run install:desktop` installs a user-local hicolor icon and GNOME launcher. The clone path is baked in at install time via `scripts/launch-bot-browser.sh`. Rofi/dock launch starts the backend detached (logs: `~/.local/share/bot-browser/state/backend.log`) and opens Agent Chrome with no extra terminal. For a full stack restart from a terminal, `npm run bb restart` is equivalent and easier for scripts.
 
 ## Prerequisites
 

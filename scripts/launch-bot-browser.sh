@@ -115,6 +115,7 @@ launch_detached_chrome() {
 		--class=BotBrowser
 		--no-first-run
 		--no-default-browser-check
+		--hide-crash-restore-bubble
 	)
 	# shellcheck disable=SC2207
 	local ext_flags=($(chrome_extension_args))
@@ -148,6 +149,8 @@ notify() {
 	fi
 }
 
+"$REPO_ROOT/scripts/configure-agent-chrome-profile.sh" || true
+
 if chrome_running; then
 	open_agent_chrome || true
 	if ensure_extension_loaded; then
@@ -170,21 +173,16 @@ fi
 
 notify "Starting backend and Agent Chrome…"
 
-run_backend() {
-	setup_node_path
-	set -a
-	[[ -f "$ENGINE_ENV" ]] && . "$ENGINE_ENV"
-	set +a
-	cd "$REPO_ROOT"
-	exec npm run start
-}
-
-BACKEND_CMD="set -a; [[ -f '$ENGINE_ENV' ]] && . '$ENGINE_ENV'; set +a; export NVM_DIR=\"\${NVM_DIR:-\$HOME/.nvm}\"; [[ -s \"\$NVM_DIR/nvm.sh\" ]] && . \"\$NVM_DIR/nvm.sh\"; nvm use default >/dev/null 2>&1 || true; cd '$REPO_ROOT' && npm run start"
-
-if command -v gnome-terminal >/dev/null 2>&1; then
-	exec gnome-terminal --title="Bot Browser" -- bash -lc "$BACKEND_CMD; echo; read -r -p 'Press Enter to close…' _"
+BACKEND_LOG="${STATE_DIR}/backend.log"
+if ! "$REPO_ROOT/scripts/bb.sh" start-backend >>"$LAUNCH_LOG" 2>&1; then
+	notify "Backend failed to start. See ${BACKEND_LOG}."
+	exit 1
 fi
-if command -v x-terminal-emulator >/dev/null 2>&1; then
-	exec x-terminal-emulator -e bash -lc "$BACKEND_CMD; exec bash"
+
+launch_detached_chrome 1
+if ensure_extension_loaded; then
+	notify "Bot Browser is ready."
+else
+	notify "Chrome started, but the Bot Browser extension could not be loaded. Check ${LAUNCH_LOG}."
 fi
-run_backend
+exit 0
