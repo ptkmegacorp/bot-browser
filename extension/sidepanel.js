@@ -20,6 +20,7 @@ const state = {
 	apiVersion: null,
 	bindingRevision: 0,
 	originPolicyMode: "approved_only",
+	updatePollTimer: null,
 };
 
 const SCROLL_THRESHOLD = 48;
@@ -716,13 +717,120 @@ function openSettings(section) {
 		const el = document.querySelector(`.settings-section[data-section="${section}"]`);
 		el?.scrollIntoView({ block: "start" });
 	}
+	if (!section || section === "updates") {
+		refreshUpdateStatus(false);
+	}
 	$("settingsClose").focus();
+}
+
+function stopUpdatePoll() {
+	if (state.updatePollTimer) {
+		clearInterval(state.updatePollTimer);
+		state.updatePollTimer = null;
+	}
+}
+
+function startUpdatePoll() {
+	stopUpdatePoll();
+	state.updatePollTimer = setInterval(() => refreshUpdateStatus(false), 2000);
+}
+
+async function refreshUpdateStatus(fetchRemote = false) {
+	const summary = $("updateSummary");
+	const detail = $("updateDetail");
+	const list = $("updateCommitList");
+	const applyBtn = $("applyUpdate");
+	const reloadBtn = $("reloadExtension");
+	if (!summary) return;
+
+	try {
+		const res = await fetch(`${baseUrl()}/api/update/status?fetch=${fetchRemote ? 1 : 0}`, { headers: headers() });
+		if (!res.ok) {
+			summary.textContent = "Could not read update status (check pairing token).";
+			applyBtn.disabled = true;
+			return;
+		}
+		const data = await res.json();
+		const job = data.job ?? { phase: "idle" };
+		const busy = state.chatInFlight || state.mode === "running";
+
+		if (!data.git) {
+			summary.textContent = "This backend was not installed from a git clone; use git pull in your install directory.";
+			detail.textContent = "";
+			list.hidden = true;
+			applyBtn.disabled = true;
+			reloadBtn.hidden = true;
+			stopUpdatePoll();
+			return;
+		}
+
+		if (job.phase === "running") {
+			summary.textContent = "Updating…";
+			detail.textContent = job.message ?? job.step ?? "In progress";
+			applyBtn.disabled = true;
+			reloadBtn.hidden = true;
+			list.hidden = true;
+			startUpdatePoll();
+			return;
+		}
+
+		stopUpdatePoll();
+
+		if (job.phase === "succeeded") {
+			summary.textContent = "Update finished.";
+			detail.textContent = job.message ?? "Reload the extension to use the new side panel code.";
+			reloadBtn.hidden = false;
+		} else if (job.phase === "failed") {
+			summary.textContent = "Last update failed.";
+			detail.textContent = job.error ?? job.message ?? "See update.log on this machine.";
+			reloadBtn.hidden = true;
+		} else if (data.fetchError) {
+			summary.textContent = `On commit ${data.headShort ?? "unknown"} (could not reach GitHub: ${data.fetchError})`;
+			detail.textContent = data.dirty
+				? `${data.dirtyCount} local change(s) — commit or stash before updating.`
+				: "";
+		} else if (data.dirty) {
+			summary.textContent = `On commit ${data.headShort ?? "unknown"} with local changes.`;
+			detail.textContent = "Commit or stash changes before updating from the panel.";
+		} else if (data.behind > 0) {
+			summary.textContent = `${data.behind} update(s) available (you are on ${data.headShort}).`;
+			detail.textContent = fetchRemote ? "You can apply updates from this panel." : "Tap Check for updates to refresh from GitHub.";
+		} else {
+			summary.textContent = `Up to date on ${data.headShort ?? "unknown"}.`;
+			detail.textContent = data.upstream ? `Tracking ${data.upstream}.` : "";
+		}
+
+		list.innerHTML = "";
+		if (data.latestCommits?.length) {
+			list.hidden = false;
+			for (const subject of data.latestCommits) {
+				const li = document.createElement("li");
+				li.textContent = subject;
+				list.append(li);
+			}
+		} else {
+			list.hidden = true;
+		}
+
+		const canApply =
+			!busy &&
+			!data.dirty &&
+			data.behind > 0 &&
+			job.phase !== "running" &&
+			(fetchRemote || data.behind > 0);
+		applyBtn.disabled = !canApply;
+		if (job.phase !== "succeeded") reloadBtn.hidden = true;
+	} catch {
+		summary.textContent = "Backend unreachable — cannot check for updates.";
+		applyBtn.disabled = true;
+	}
 }
 
 function closeSettings() {
 	$("settingsPanel").hidden = true;
 	$("settingsBackdrop").hidden = true;
 	$("settingsBtn").setAttribute("aria-expanded", "false");
+	stopUpdatePoll();
 	$("settingsBtn").focus();
 }
 
@@ -946,6 +1054,29 @@ $("approveOriginBtn").addEventListener("click", async () => {
 	await control("approve_origin", { origin });
 	$("approveOrigin").value = "";
 	await refreshStatus();
+});
+
+$("checkUpdates")?.addEventListener("click", () => refreshUpdateStatus(true));
+$("applyUpdate")?.addEventListener("click", async () => {
+	const applyBtn = $("applyUpdate");
+	applyBtn.disabled = true;
+	try {
+		const res = await fetch(`${baseUrl()}/api/update/apply`, { method: "POST", headers: headers(), body: "{}" });
+		const data = await res.json().catch(() => ({}));
+		if (!res.ok) {
+			showInlineBanner(data.message ?? data.error ?? "Update could not start.");
+			await refreshUpdateStatus(false);
+			return;
+		}
+		showInlineBanner("Update started. The backend will restart when finished.");
+		startUpdatePoll();
+		await refreshUpdateStatus(false);
+	} catch {
+		showInlineBanner("Backend unreachable while starting update.");
+	}
+});
+$("reloadExtension")?.addEventListener("click", () => {
+	chrome.runtime.reload();
 });
 
 $("refreshTabs").addEventListener("click", () => refreshTabs());

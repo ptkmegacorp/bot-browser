@@ -98,6 +98,17 @@
           </label>
           <button type="button" id="approveOriginBtn" class="primary-btn">Approve</button>
         </section>
+        <section class="settings-section" data-section="updates">
+          <h3>Updates</h3>
+          <p id="updateSummary" class="help-text">Check whether a newer bot-browser is available on GitHub.</p>
+          <p id="updateDetail" class="diag"></p>
+          <ul id="updateCommitList" class="origin-list" hidden></ul>
+          <div class="row-actions">
+            <button type="button" id="checkUpdates" class="secondary-btn">Check for updates</button>
+            <button type="button" id="applyUpdate" class="primary-btn" disabled>Update now</button>
+          </div>
+          <button type="button" id="reloadExtension" class="secondary-btn" hidden>Reload extension</button>
+        </section>
         <section class="settings-section" data-section="help">
           <h3>Help</h3>
           <p class="help-text">

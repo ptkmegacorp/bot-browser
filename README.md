@@ -8,7 +8,7 @@ One visible system Google Chrome window (profile display name **Agent**), one bo
 
 See [BUILD_PLAN.md](./BUILD_PLAN.md) for product scope, guardrails, and acceptance criteria. See [VERIFICATION.md](./VERIFICATION.md) for how to run automated and manual checks.
 
-**Side panel UI:** dark chat/ledger layout with header model picker, **Agent on/off** switch, **follow active tab** (default) or pin-tab mode, bound-tab summary, in-chat working indicator, streamed messages, Stop while running, and a settings drawer. After backend changes: **`npm run bb redeploy`** (or `bb restart` for a full stack reset), then reload the extension in Chrome.
+**Side panel UI:** dark chat/ledger layout with header model picker, **Agent on/off** switch, **follow active tab** (default) or pin-tab mode, bound-tab summary, in-chat working indicator, streamed messages, Stop while running, and a settings drawer. **Settings → Updates** checks GitHub and can run the same flow as **`npm run bb update`** (git pull, rebuild, redeploy); reload the extension when prompted. After manual backend changes: **`npm run bb redeploy`** (or `bb restart` for a full stack reset), then reload the extension in Chrome.
 
 **Icons / launcher (optional, Linux):** `npm run icons` exports PNGs from `assets/icon.svg`; `npm run install:desktop` installs a user-local hicolor icon and GNOME launcher. The clone path is baked in at install time via `scripts/launch-bot-browser.sh`. Rofi/dock launch starts the backend detached (logs: `~/.local/share/bot-browser/state/backend.log`) and opens Agent Chrome with no extra terminal. For a full stack restart from a terminal, `npm run bb restart` is equivalent and easier for scripts.
 
@@ -36,6 +36,8 @@ For restarts, redeploys, and routine ops (including from agents/automation), use
 npm run bb help          # or: bash scripts/bb.sh help
 npm run bb status        # backend, CDP, Chrome, agent mode
 npm run bb redeploy      # build + restart backend + ensure extension
+npm run bb update        # git pull + deps + build + redeploy (CLI)
+npm run bb update-status # local vs origin/main; add --fetch to refresh
 npm run bb restart       # stop/start backend + Agent Chrome + extension
 npm run bb resume        # clear backend paused state
 npm run bb logs          # tail ~/.local/share/bot-browser/state/backend.log
