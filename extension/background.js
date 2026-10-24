@@ -25,6 +25,62 @@ chrome.runtime.onInstalled.addListener(() => {
 
 enableSidePanelGlobally();
 
+/** Live side panel: Chrome SIDE_PANEL context only (not sidepanel.html opened as an ordinary tab). */
+async function isSidePanelLiveForAgent() {
+	try {
+		const contexts = await chrome.runtime.getContexts({ contextTypes: ["SIDE_PANEL"] });
+		return contexts.some((ctx) => ctx.contextType === "SIDE_PANEL");
+	} catch {
+		return false;
+	}
+}
+
+async function captureActiveTabIdentity() {
+	const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+	if (!tab?.id) return { ok: false };
+	return { ok: true, tabId: tab.id, windowId: tab.windowId ?? null, url: tab.url ?? "" };
+}
+
+async function restoreActiveTab(tabId) {
+	if (tabId == null) return { ok: false };
+	try {
+		await chrome.tabs.update(tabId, { active: true });
+		return { ok: true };
+	} catch (err) {
+		return { ok: false, error: String(err) };
+	}
+}
+
+/** Playwright CDP service-worker evaluate (no runtime.sendMessage). */
+globalThis.__bbQuerySidePanelLive = isSidePanelLiveForAgent;
+globalThis.__bbCaptureActiveTab = captureActiveTabIdentity;
+globalThis.__bbRestoreActiveTab = restoreActiveTab;
+
+async function resolveTargetWindowId(explicitWindowId) {
+	if (explicitWindowId != null) return explicitWindowId;
+	const agentWindowId = await getAgentWindowId();
+	if (agentWindowId != null) return agentWindowId;
+	const win = await chrome.windows.getLastFocused({ populate: true });
+	return win.id;
+}
+
+/** Idempotent open — never closes an already-visible panel. */
+async function openAgentChatPanel(windowId) {
+	const targetWindowId = await resolveTargetWindowId(windowId);
+	try {
+		await chrome.sidePanel.open({ windowId: targetWindowId });
+		return { ok: true };
+	} catch (err) {
+		return { ok: false, error: String(err) };
+	}
+}
+
+chrome.commands.onCommand.addListener(async (command) => {
+	if (command === "open-agent-chat") {
+		await openAgentChatPanel(undefined);
+	}
+});
+
 async function getAgentWindowId() {
 	const { agentWindowId } = await chrome.storage.local.get("agentWindowId");
 	return agentWindowId ?? null;
@@ -98,6 +154,18 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
 	}
 	if (msg.type === "sync_active_tab") {
 		syncActiveTab(msg.windowId, "manual").then(() => sendResponse({ ok: true }));
+		return true;
+	}
+	if (msg.type === "bb_query_side_panel_live") {
+		isSidePanelLiveForAgent().then((live) => sendResponse({ ok: true, live }));
+		return true;
+	}
+	if (msg.type === "bb_capture_active_tab") {
+		captureActiveTabIdentity().then((out) => sendResponse(out));
+		return true;
+	}
+	if (msg.type === "bb_restore_active_tab") {
+		restoreActiveTab(msg.tabId).then((out) => sendResponse(out));
 		return true;
 	}
 	return false;

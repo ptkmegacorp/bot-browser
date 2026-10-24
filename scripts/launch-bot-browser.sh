@@ -105,6 +105,23 @@ ensure_extension_loaded() {
 	echo "bot-browser: extension ensure ${out}" >>"$LAUNCH_LOG"
 }
 
+open_agent_chat_panel() {
+	if [[ "${BOT_BROWSER_OPEN_CHAT:-1}" == "0" ]]; then
+		return 0
+	fi
+	setup_node_path
+	local tsx="$REPO_ROOT/node_modules/.bin/tsx"
+	if [[ ! -x "$tsx" ]]; then
+		echo "bot-browser: tsx missing; cannot open Agent chat panel" >>"$LAUNCH_LOG"
+		return 1
+	fi
+	if ! "$tsx" "$REPO_ROOT/scripts/open-agent-chat.mts" >>"$LAUNCH_LOG" 2>&1; then
+		echo "bot-browser: open-agent-chat failed (see ${LAUNCH_LOG})" >>"$LAUNCH_LOG"
+		return 1
+	fi
+	return 0
+}
+
 # Start Chrome outside our shell session. Never use systemd-run --scope without
 # --no-block: that waits until Chrome exits, so extension load never runs.
 launch_detached_chrome() {
@@ -154,7 +171,11 @@ notify() {
 if chrome_running; then
 	open_agent_chrome || true
 	if ensure_extension_loaded; then
-		notify "Agent Chrome is open."
+		if open_agent_chat_panel; then
+			notify "Agent Chrome is open."
+		else
+			notify "Chrome is open; could not open Agent chat (Ctrl+Shift+Y). See ${LAUNCH_LOG}."
+		fi
 	else
 		notify "Chrome opened, but the Bot Browser extension could not be loaded. Check ${LAUNCH_LOG}."
 	fi
@@ -164,7 +185,11 @@ fi
 if backend_healthy; then
 	launch_detached_chrome 1
 	if ensure_extension_loaded; then
-		notify "Reopened Agent Chrome."
+		if open_agent_chat_panel; then
+			notify "Reopened Agent Chrome."
+		else
+			notify "Chrome reopened; could not open Agent chat (Ctrl+Shift+Y). See ${LAUNCH_LOG}."
+		fi
 	else
 		notify "Chrome started, but the Bot Browser extension could not be loaded. Check ${LAUNCH_LOG}."
 	fi
@@ -181,7 +206,11 @@ fi
 
 launch_detached_chrome 1
 if ensure_extension_loaded; then
-	notify "Bot Browser is ready."
+	if open_agent_chat_panel; then
+		notify "Bot Browser is ready."
+	else
+		notify "Backend ready; could not open Agent chat (Ctrl+Shift+Y). See ${LAUNCH_LOG}."
+	fi
 else
 	notify "Chrome started, but the Bot Browser extension could not be loaded. Check ${LAUNCH_LOG}."
 fi

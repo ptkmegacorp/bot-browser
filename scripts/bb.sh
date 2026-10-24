@@ -29,6 +29,7 @@ Commands:
   test [args...]       npm test (extra args passed to vitest)
   resume               POST /api/control resume (clear paused agent)
   ensure-extension     Load extension via backend CDP API
+  open-agent-chat      Open side-panel chat (Ctrl+Shift+Y) on Agent Chrome
   verify-extension     CDP check that Bot Browser is loaded
   start-backend        Start Node backend if not healthy
   stop-backend         Stop backend process
@@ -125,6 +126,7 @@ focus_chrome_window() {
 		"$WELCOME" >/dev/null 2>&1 &
 	sleep 0.5
 	echo "bb: requested focus on Agent Chrome (WM_CLASS=${WM_CLASS})"
+	open_agent_chat || true
 }
 
 cmd_identify_chrome() {
@@ -239,9 +241,19 @@ stop_chrome() {
 	echo "bb: Agent Chrome stopped"
 }
 
+after_chrome_ready_open_chat() {
+	if ! backend_healthy; then
+		return 0
+	fi
+	if ensure_extension; then
+		open_agent_chat || true
+	fi
+}
+
 start_chrome() {
 	if chrome_running && cdp_ready; then
 		echo "bb: Agent Chrome already running (CDP :9333)"
+		after_chrome_ready_open_chat
 		return 0
 	fi
 	if chrome_running && ! cdp_ready; then
@@ -268,6 +280,7 @@ start_chrome() {
 	for i in $(seq 1 30); do
 		if cdp_ready; then
 			echo "bb: Agent Chrome started (CDP :9333)"
+			after_chrome_ready_open_chat
 			return 0
 		fi
 		sleep 0.5
@@ -297,6 +310,18 @@ ensure_extension() {
 		return 1
 	fi
 	echo "bb: extension ensure ${out}"
+}
+
+open_agent_chat() {
+	if [[ "${BOT_BROWSER_OPEN_CHAT:-1}" == "0" ]]; then
+		echo "bb: open-agent-chat skipped (BOT_BROWSER_OPEN_CHAT=0)"
+		return 0
+	fi
+	setup_node_path
+	if ! "$REPO_ROOT/node_modules/.bin/tsx" "$REPO_ROOT/scripts/open-agent-chat.mts"; then
+		echo "bb: open-agent-chat failed (try Ctrl+Shift+Y in Agent Chrome)" >&2
+		return 1
+	fi
 }
 
 cmd_status() {
@@ -370,6 +395,7 @@ main() {
 			;;
 		resume) cmd_resume ;;
 		ensure-extension) ensure_extension ;;
+		open-agent-chat) open_agent_chat ;;
 		verify-extension)
 			setup_node_path
 			cd "$REPO_ROOT"
@@ -389,6 +415,7 @@ main() {
 			start_backend
 			start_chrome
 			ensure_extension
+			open_agent_chat || true
 			cmd_status
 			;;
 		redeploy)

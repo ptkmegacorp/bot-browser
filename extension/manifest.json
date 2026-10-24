@@ -8,6 +8,15 @@
   "host_permissions": ["http://127.0.0.1/*"],
   "background": { "service_worker": "background.js" },
   "side_panel": { "default_path": "sidepanel.html" },
+  "commands": {
+    "open-agent-chat": {
+      "suggested_key": {
+        "default": "Ctrl+Shift+Y",
+        "mac": "Command+Shift+Y"
+      },
+      "description": "Open Agent chat side panel"
+    }
+  },
   "action": {
     "default_title": "Open Agent chat",
     "default_icon": {

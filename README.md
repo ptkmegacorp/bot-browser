@@ -40,7 +40,8 @@ npm run bb restart       # stop/start backend + Agent Chrome + extension
 npm run bb resume        # clear backend paused state
 npm run bb logs          # tail ~/.local/share/bot-browser/state/backend.log
 npm run bb identify-chrome   # how to spot the Agent window (profile, PID, WM_CLASS)
-npm run bb focus-chrome      # raise/open the Agent Chrome window
+npm run bb focus-chrome      # raise/open the Agent Chrome window (+ open chat by default)
+npm run bb open-agent-chat   # open side-panel chat only (Ctrl+Shift+Y)
 ```
 
 `bb` reads the same env vars as the backend (`BOT_BROWSER_PORT`, `BOT_BROWSER_HOST`, `BOT_BROWSER_CHROME_EXECUTABLE`). For flags after the command, use **`npm run bb -- identify-chrome --json`** (npm needs the `--` pass-through).
@@ -98,8 +99,10 @@ This:
 On **Google Chrome 137+**, `--load-extension` is ignored. The backend loads the repo’s `extension/` folder over CDP (`Extensions.loadUnpacked`) and passes `--enable-unsafe-extension-debugging`.
 
 1. Open the **Agent** Chrome window (puzzle icon → **Bot Browser**).
-2. Open the side panel from that extension action.
+2. Open the side panel from the extension action or press **Ctrl+Shift+Y** (customize under `chrome://extensions/shortcuts`).
 3. Paste the pairing token from the backend log into the side panel settings and save.
+
+The desktop launcher and `npm run bb focus-chrome` / `bb restart` open the **side panel** by default after the extension is loaded (idempotent — repeat launches keep it open). Set `BOT_BROWSER_OPEN_CHAT=0` to load the extension only without sending the shortcut.
 
 If `chrome://extensions` looks empty on Chrome 154, that can be normal until the backend has run once. You can also use **Load unpacked** on `extension/` (Developer mode); restart via the desktop launcher afterward so CDP and the backend stay in sync.
 
@@ -134,6 +137,8 @@ See [VERIFICATION.md](./VERIFICATION.md) and [SPIKE_REPORT.md](./SPIKE_REPORT.md
 | `BOT_BROWSER_CHROME_EXECUTABLE` | `/usr/bin/google-chrome` |
 | `BOT_BROWSER_BROWSER_ENGINE` | `anchortree` (default). `playwright-mcp` = legacy Playwright MCP. `fake` = tests that inject `FakeBrowserEngine` via the controller constructor. |
 | `BOT_BROWSER_EXTENSION_ID` | Optional; when set, only that `chrome-extension://` origin is accepted |
+| `BOT_BROWSER_OPEN_CHAT` | `1` (default): launcher / `bb focus-chrome` / `bb restart` open the side panel after ensure-extension. `0` = skip |
+| `BOT_BROWSER_OPEN_CHAT_METHOD` | `auto` (default): one-shot extension helper tab + trusted CDP click (user-gesture-safe). `shortcut`: xdotool **Ctrl+Shift+Y** on Agent Chrome WM_CLASS. `helper`: force helper path |
 
 ## License
 
