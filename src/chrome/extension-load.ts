@@ -37,7 +37,7 @@ export async function ensureBundledExtensionLoaded(port = DEFAULT_CDP_PORT): Pro
 	const extDir = bundledExtensionDir();
 	if (!existsSync(join(extDir, "manifest.json"))) return undefined;
 
-	const browser = await chromium.connectOverCDP(cdpUrl(port));
+	const browser = await chromium.connectOverCDP(cdpUrl(port), { noDefaults: true });
 	const session = await browser.newBrowserCDPSession();
 	let extensionId: string | undefined;
 	try {

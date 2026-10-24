@@ -11,7 +11,7 @@ if (!(await cdpHealthy(base))) {
 	process.exit(1);
 }
 
-const browser = await chromium.connectOverCDP(base);
+const browser = await chromium.connectOverCDP(base, { noDefaults: true });
 const session = await browser.newBrowserCDPSession();
 try {
 	const { extensions } = await session.send("Extensions.getExtensions", {});

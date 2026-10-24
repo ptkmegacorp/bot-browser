@@ -5,7 +5,7 @@ import { expect, it } from "vitest";
 // Opt-in: uses the already-open unpacked side panel and real configured Qwen endpoint.
 // Sends only synthetic fixture content. No session-history injection or test controller binding.
 it.skipIf(process.env.BOT_BROWSER_E2E_PANEL !== "1")("real side panel reads and fills only the requested field", async () => {
- const browser = await chromium.connectOverCDP('http://127.0.0.1:9333');
+ const browser = await chromium.connectOverCDP('http://127.0.0.1:9333', { noDefaults: true });
  const context = browser.contexts()[0]!;
  const panel = context.pages().find(p => p.url().startsWith('chrome-extension://') && p.url().endsWith('/sidepanel.html'));
  if (!panel) { await browser.close(); throw new Error('Open the unpacked extension side panel first'); }
@@ -39,8 +39,9 @@ it.skipIf(process.env.BOT_BROWSER_E2E_PANEL !== "1")("real side panel reads and 
   await panel.evaluate(async()=>{ (globalThis as any).openSettings('browser');await (globalThis as any).refreshTabs(); });
   await panel.locator('#tabList').selectOption(targetInfo.targetId);
   await panel.locator('#attachTab').click();
-  await panel.evaluate(async()=>{ await (globalThis as any).refreshStatus();(globalThis as any).closeSettings(); });
+  await panel.evaluate(async()=>{ await (globalThis as any).refreshStatus(); });
   await panel.locator('#model').selectOption('saturn::qwen3.8-27b-huihui-swift-gsq-rco-iq2_xs-local');
+  await panel.evaluate(()=>{ (globalThis as any).closeSettings(); });
   const text=await chat('Use page_snapshot to inspect the attached synthetic form. Tell me its page title and current name field value. Do not navigate, fill, or submit.');
   expect(text).toContain('Synthetic form');expect(text).toContain(marker);
   await chat(`Fill only the email field with ${email}. Leave the name unchanged. Do not submit or click buttons.`);
@@ -52,7 +53,11 @@ it.skipIf(process.env.BOT_BROWSER_E2E_PANEL !== "1")("real side panel reads and 
   if(originalTarget) {
    await panel.evaluate(async(targetId)=>{ await (globalThis as any).control('attach_tab',{targetId}); },originalTarget);
   } else { await panel.evaluate(async()=>{ await (globalThis as any).control('detach_tab'); }); }
-  if(originalModel) await panel.locator('#model').selectOption(originalModel);
+  if(originalModel) {
+   await panel.evaluate(()=>{ (globalThis as any).openSettings(); });
+   await panel.locator('#model').selectOption(originalModel);
+   await panel.evaluate(()=>{ (globalThis as any).closeSettings(); });
+  }
   await testPage?.close();
   await browser.close();
  }

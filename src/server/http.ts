@@ -20,6 +20,7 @@ import { cdpUrl } from "../config.js";
 import { originFromUrl, type OriginPolicyMode } from "../browser/origin-scope.js";
 import { listCdpPages } from "../chrome/cdp.js";
 import { ensureBundledExtensionLoaded } from "../chrome/extension-load.js";
+import { focusAgentComposer } from "../chrome/focus-composer.js";
 import type { ChromeRuntimeState } from "../chrome/state.js";
 import { assertJsonSize, parseAuth } from "./auth.js";
 import {
@@ -106,6 +107,7 @@ export function createAppServer(deps: ServerDeps) {
 	const clients = new Set<ServerResponse>();
 	const policy = new AgentPolicy();
 	let conversationBusy = false;
+	let composerFocusRequest: ReturnType<typeof focusAgentComposer> | null = null;
 
 	function authorize(req: IncomingMessage) {
 		return parseAuth(req, deps.pairingToken, extensionId);
@@ -180,6 +182,17 @@ export function createAppServer(deps: ServerDeps) {
 				return;
 			}
 
+			if (url.pathname === "/api/extension/focus-composer" && req.method === "POST") {
+				const auth = authorize(req);
+				if (!auth.ok) { json(res, 401, { error: auth.reason }); return; }
+				try {
+					composerFocusRequest ??= focusAgentComposer(deps.chromeState.cdpPort).finally(() => { composerFocusRequest = null; });
+					json(res, 200, await composerFocusRequest);
+				} catch {
+					json(res, 503, { focused: false, error: "composer_focus_failed" });
+				}
+				return;
+			}
 			if (url.pathname === "/api/extension/ensure" && (req.method === "POST" || req.method === "GET")) {
 				const auth = authorize(req);
 				if (!auth.ok) {
@@ -263,6 +276,7 @@ export function createAppServer(deps: ServerDeps) {
 					apiVersion: API_VERSION,
 					browserEngine: deps.controller.getEngineName(),
 					mode: deps.controller.getMode(),
+					pauseReason: deps.controller.getPauseReason(),
 					agentEnabled: policy.agentEnabled,
 					bindingMode: policy.bindingMode,
 					bindingRevision: policy.bindingRevision,
@@ -295,7 +309,8 @@ export function createAppServer(deps: ServerDeps) {
 					json(res, 409, { error: AGENT_DISABLED_CODE, message: AGENT_DISABLED_MESSAGE });
 					return;
 				}
-				if (deps.controller.getMode() === "paused" || deps.controller.getMode() === "human_handoff") {
+				if (deps.controller.getMode() === "human_handoff" ||
+					(deps.controller.getMode() === "paused" && deps.controller.getPauseReason() !== "manual")) {
 					json(res, 409, { error: "agent_paused" });
 					return;
 				}
@@ -327,6 +342,13 @@ export function createAppServer(deps: ServerDeps) {
 					}
 					await deps.agentHost.setModel(m);
 				}
+				// A fresh user turn resumes a manual Stop. Recheck after async validation/model work.
+				if (deps.controller.getMode() === "human_handoff" ||
+					(deps.controller.getMode() === "paused" && deps.controller.getPauseReason() !== "manual")) {
+					json(res, 409, { error: "agent_paused" });
+					return;
+				}
+				if (deps.controller.getMode() === "paused") deps.onResume();
 				deps.controller.setMode("running");
 				const runId = randomUUID();
 				broadcast({ type: "run_start", runId });
@@ -490,11 +512,13 @@ export function createAppServer(deps: ServerDeps) {
 				}
 				if (payload.action === "pause") {
 					deps.onPause();
-					deps.controller.setPaused("manual");
+					if (deps.controller.getMode() !== "human_handoff" && deps.controller.getPauseReason() !== "permission") {
+						deps.controller.setPaused("manual");
+					}
 					deps.controller.drainQueuedWork();
 					deps.controller.invalidateObservations();
 					await deps.agentHost.session.abort();
-					json(res, 200, { mode: deps.controller.getMode() });
+					json(res, 200, { mode: deps.controller.getMode(), pauseReason: deps.controller.getPauseReason() });
 					return;
 				}
 				if (payload.action === "resume") {

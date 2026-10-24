@@ -75,10 +75,7 @@ body {
   flex-shrink: 0;
 }
 
-.model-wrap {
-  flex: 1;
-  min-width: 0;
-}
+.topbar .agent-switch { margin-left: auto; }
 
 .model-select {
   width: 100%;
@@ -288,6 +285,7 @@ select:focus-visible {
 }
 
 .transcript {
+  overflow-anchor: none;
   flex: 1;
   overflow-y: auto;
   overflow-x: hidden;
@@ -473,6 +471,15 @@ select:focus-visible {
   flex-wrap: wrap;
 }
 
+.composer-controls {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin-left: auto;
+  flex-wrap: nowrap;
+  flex-shrink: 0;
+}
+
 .token-count {
   margin-left: auto;
   color: var(--text-muted);
@@ -554,20 +561,34 @@ select:focus-visible {
 }
 
 .settings-section {
-  margin-bottom: 1.25rem;
+  margin-bottom: 0.75rem;
 }
+
+.settings-panel button {
+  padding: 0.3rem 0.5rem;
+  font-size: 12px;
+}
+
+.settings-panel .row-actions { align-items: center; flex-wrap: wrap; }
+#settingsStatus { margin: 0; }
 
 .settings-section h3 {
   margin: 0 0 0.5rem;
   font-size: 0.85rem;
   color: var(--text-muted);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
+  font-weight: 500;
+  letter-spacing: 0;
 }
 
+#settingsStatus[data-error="true"] { color: #ffb4b4; }
+#turnSpacer { height: 0; pointer-events: none; }
+
 .settings-section label {
-  display: block;
-  margin-bottom: 0.5rem;
+  display: grid;
+  grid-template-columns: 3.8rem minmax(0, 1fr);
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.35rem;
   font-size: 12px;
   color: var(--text-muted);
 }
@@ -576,7 +597,8 @@ select:focus-visible {
 .settings-section select {
   display: block;
   width: 100%;
-  margin-top: 0.2rem;
+  min-width: 0;
+  margin-top: 0;
   background: var(--surface-raised);
   color: var(--text);
   border: 1px solid var(--border);

@@ -8,9 +8,24 @@ One visible system Google Chrome window (profile display name **Agent**), one bo
 
 See [BUILD_PLAN.md](./BUILD_PLAN.md) for product scope, guardrails, and acceptance criteria. See [VERIFICATION.md](./VERIFICATION.md) for how to run automated and manual checks.
 
-**Side panel UI:** dark chat/ledger layout with header model picker, **Agent on/off** switch, **follow active tab** (default) or pin-tab mode, bound-tab summary, in-chat working indicator, streamed messages, Stop while running, and a settings drawer. **Settings → Updates** checks GitHub and can run the same flow as **`npm run bb update`** (git pull, rebuild, redeploy); reload the extension when prompted. After manual backend changes: **`npm run bb redeploy`** (or `bb restart` for a full stack reset), then reload the extension in Chrome.
+**Side panel UI:** dark chat/ledger layout with an agent/model picker in Settings, header **Agent on/off** switch, **follow active tab** (default) or pin-tab mode, bound-tab summary, in-chat working indicator, streamed messages, Stop while running, and a settings drawer. **Settings → Updates** checks GitHub and can run the same flow as **`npm run bb update`** (git pull, rebuild, redeploy); reload the extension when prompted. After manual backend changes: **`npm run bb redeploy`** (or `bb restart` for a full stack reset), then reload the extension in Chrome.
 
 **Icons / launcher (optional, Linux):** `npm run icons` exports PNGs from `assets/icon.svg`; `npm run install:desktop` installs a user-local hicolor icon and GNOME launcher. The clone path is baked in at install time via `scripts/launch-bot-browser.sh`. Rofi/dock launch starts the backend detached (logs: `~/.local/share/bot-browser/state/backend.log`) and opens Agent Chrome with no extra terminal. For a full stack restart from a terminal, `npm run bb restart` is equivalent and easier for scripts.
+
+## Composer shortcuts
+
+- Focusing the Agent Chrome window or revealing its chat panel focuses the composer at the end of your draft. An open Settings drawer retains focus.
+- **`/new` + Enter:** start a fresh conversation using the New chat action. Finish or stop an active request first.
+- **`/stop` + Enter:** cancel the current turn. After cancellation settles, send the next message to continue the same conversation. Stop/Tab/button all use this behavior. Permission pauses and human-login handoffs retain their explicit approval/confirmation steps.
+- **`/settings` + Enter:** open compact settings. Tab/Shift+Tab navigate fields; Ctrl+Enter (Command+Enter on macOS) saves; Escape returns to the composer.
+- **Tab:** stop a running agent while focus is in the side panel, preserving your draft. Idle Tab, Shift+Tab, and Tab inside Settings keep normal navigation.
+- **Enter** sends; **Shift+Enter** inserts a newline. IME composition retains its normal Enter/Tab behavior.
+
+New user messages scroll to the top of the conversation view. The reply grows below that anchor; streaming preserves your reading position. **New messages** explicitly returns to bottom-following.
+
+### Settings
+
+A single compact form provides Backend, masked Token, Agent endpoint/model, Binding, Access, and a one-line Tab selector. Save validates the connection before applying changes; edits stay separate from the active connection until saved. Refresh/Attach/Detach, site approval, and update actions are directly available. Agent enablement stays in the header; the Settings button sits beside Send in the composer. Settings are stored in the local Chrome profile.
 
 ## Prerequisites
 

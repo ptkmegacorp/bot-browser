@@ -6,7 +6,7 @@ async function withPageForCdpTarget<T>(
 	targetId: string,
 	fn: (page: Page) => Promise<T>,
 ): Promise<T | null> {
-	const browser = await chromium.connectOverCDP(cdpUrl);
+	const browser = await chromium.connectOverCDP(cdpUrl, { noDefaults: true });
 	try {
 		for (const context of browser.contexts()) {
 			for (const page of context.pages()) {

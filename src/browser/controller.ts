@@ -178,11 +178,6 @@ export class BrowserController {
 		if (!this.boundTargetId) {
 			return { attached: false, targetId: null, url: null, title: null };
 		}
-		const state = await this.engine.getBindingState();
-		if (!state.live || state.targetId !== this.boundTargetId) {
-			this.clearBinding();
-			return { attached: false, targetId: null, url: null, title: null };
-		}
 		try {
 			const pages = await listCdpPages(cdpUrl(this.cdpPort));
 			const meta = pages.find((p) => p.id === this.boundTargetId);
@@ -190,6 +185,16 @@ export class BrowserController {
 				this.clearBinding();
 				return { attached: false, targetId: null, url: null, title: null };
 			}
+			const state = await this.engine.getBindingState();
+			if (state.live && state.targetId === this.boundTargetId) {
+				return {
+					attached: true,
+					targetId: this.boundTargetId,
+					url: state.url ?? meta.url,
+					title: state.title ?? meta.title ?? "",
+				};
+			}
+			// Pause/cancel can idle the engine sidecar without closing the CDP tab — keep binding.
 			return {
 				attached: true,
 				targetId: this.boundTargetId,
@@ -324,7 +329,7 @@ export class BrowserController {
 		if (!this.boundTargetId) throw new Error("no_tab_attached");
 		const state = await this.engine.getBindingState();
 		if (!state.live || state.targetId !== this.boundTargetId) {
-			throw new Error("stale_tab_binding");
+			await this.connect(this.boundTargetId);
 		}
 	}
 

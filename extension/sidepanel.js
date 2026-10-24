@@ -2,9 +2,11 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
 	mode: "idle",
+	pauseReason: null,
 	connection: "unknown",
 	tabAttached: false,
 	chatInFlight: false,
+	localActionInFlight: false,
 	streamingAssistantEl: null,
 	streamingMsgWrap: null,
 	streamingText: "",
@@ -21,6 +23,11 @@ const state = {
 	bindingRevision: 0,
 	originPolicyMode: "approved_only",
 	updatePollTimer: null,
+	settingsDirty: false,
+	settingsApplying: false,
+	backendUrl: "http://127.0.0.1:9477",
+	backendToken: "",
+	turnAnchor: null,
 };
 
 const SCROLL_THRESHOLD = 48;
@@ -49,12 +56,12 @@ function renderMarkdownSafe(text) {
 function headers() {
 	return {
 		"Content-Type": "application/json",
-		"X-Bot-Browser-Token": $("token").value.trim(),
+		"X-Bot-Browser-Token": state.backendToken,
 	};
 }
 
 function baseUrl() {
-	return $("baseUrl").value.trim().replace(/\/$/, "");
+	return state.backendUrl;
 }
 
 function transcriptEl() {
@@ -65,8 +72,25 @@ function isNearBottom(el) {
 	return el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD;
 }
 
+function updateTurnSpacer() {
+	const spacer = $("turnSpacer");
+	const anchor = state.turnAnchor;
+	if (!anchor?.isConnected) { spacer.style.height = "0px"; return; }
+	const last = spacer.previousElementSibling;
+	const el = transcriptEl();
+	const style = getComputedStyle(el);
+	const inset = parseFloat(style.paddingTop) + parseFloat(style.paddingBottom);
+	const contentHeight = last.offsetTop + last.offsetHeight + parseFloat(getComputedStyle(last).marginBottom) - anchor.offsetTop;
+	spacer.style.height = `${Math.max(0, el.clientHeight - contentHeight - inset)}px`;
+}
+
 function scrollTranscriptToBottom(force = false) {
 	const el = transcriptEl();
+	updateTurnSpacer();
+	if (state.turnAnchor && !force) {
+		$("scrollToBottom").hidden = isNearBottom(el);
+		return;
+	}
 	if (force || state.userNearBottom) {
 		el.scrollTop = el.scrollHeight;
 		$("scrollToBottom").hidden = true;
@@ -89,14 +113,18 @@ function appendMessage(role, htmlContent, extraClass = "") {
 		bubble.textContent = htmlContent;
 	}
 	wrap.append(label, bubble);
-	const pill = $("scrollToBottom");
-	transcriptEl().insertBefore(wrap, pill);
+	transcriptEl().insertBefore(wrap, $("turnSpacer"));
 	scrollTranscriptToBottom();
 	return { wrap, bubble };
 }
 
 function addUserMessage(text) {
-	appendMessage("user", text);
+	const { wrap } = appendMessage("user", text);
+	state.turnAnchor = wrap;
+	updateTurnSpacer();
+	const el = transcriptEl();
+	el.scrollTop = wrap.offsetTop - parseFloat(getComputedStyle(el).paddingTop);
+	$("scrollToBottom").hidden = true;
 }
 
 function setWorkingStatus(text) {
@@ -198,8 +226,14 @@ function hideInlineBanner() {
 	$("inlineBanner").hidden = true;
 }
 
+function isManuallyStopped() {
+	return state.mode === "paused" && state.pauseReason === "manual";
+}
+
 function syncPausedBanner() {
-	if (state.mode === "paused") {
+	if (isManuallyStopped()) {
+		hideInlineBanner();
+	} else if (state.mode === "paused") {
 		showInlineBanner("Agent is paused — resume to send messages.", "Resume", () => control("resume"));
 	} else if (state.mode === "human_handoff") {
 		showInlineBanner("Finish login in the task tab, then tap Login done.", "Login done", () =>
@@ -216,7 +250,7 @@ function setConnStatus(text, level = "") {
 
 function updateContextBar() {
 	const bar = $("contextBar");
-	const showResume = state.mode === "paused";
+	const showResume = state.mode === "paused" && !isManuallyStopped();
 	const showHandoff = state.mode === "idle" && state.connection === "connected";
 	const showDone = state.mode === "human_handoff";
 	bar.hidden = !(showResume || showHandoff || showDone);
@@ -227,12 +261,33 @@ function updateContextBar() {
 
 function focusComposer() {
 	const el = $("message");
-	if (!el || el.disabled) return;
+	if (!el || el.disabled || !panelWindowFocused || document.visibilityState !== "visible" || !$("settingsPanel").hidden) return;
 	el.focus();
 	const end = el.value.length;
 	if (typeof el.setSelectionRange === "function") {
 		el.setSelectionRange(end, end);
 	}
+}
+
+function focusComposerOnActivation() {
+	if (!panelWindowFocused || document.visibilityState !== "visible" || !$("settingsPanel").hidden || state.connection !== "connected") return;
+	if (composerFocusRequest) return composerFocusRequest;
+	// Chrome's native focus target can differ from document.activeElement in a side panel.
+	composerFocusRequest = (async () => {
+		try {
+			await fetch(`${baseUrl()}/api/extension/focus-composer`, { method: "POST", headers: headers() });
+		} catch {
+			// Leave manual mouse/keyboard focus usable when the backend is offline.
+		} finally {
+			composerFocusRequest = null;
+		}
+	})();
+	return composerFocusRequest;
+}
+
+function blurComposer() {
+	const el = $("message");
+	if (document.activeElement === el) el.blur();
 }
 
 function syncAllowAllPill() {
@@ -253,7 +308,10 @@ function updateTokenCount(usage) {
 
 function resetChatUi() {
 	clearWorkingStatus();
+	state.turnAnchor = null;
+	state.userNearBottom = true;
 	transcriptEl().querySelectorAll(".msg").forEach((el) => el.remove());
+	updateTurnSpacer();
 	$("scrollToBottom").hidden = true;
 	state.streamingAssistantEl = null;
 	state.streamingMsgWrap = null;
@@ -273,7 +331,7 @@ function updateComposerForMode() {
 		!state.agentEnabled ||
 		!state.tabAttached ||
 		state.connection !== "connected" ||
-		state.mode === "paused" ||
+		(state.mode === "paused" && !isManuallyStopped()) ||
 		state.mode === "human_handoff";
 	$("sendBtn").disabled = running || blocked;
 	$("newChatBtn").disabled = running || state.connection !== "connected";
@@ -292,8 +350,10 @@ async function loadSettings() {
 		"bindingMode",
 		"allowAllSites",
 	]);
-	if (stored.baseUrl) $("baseUrl").value = stored.baseUrl;
-	if (stored.token) $("token").value = stored.token;
+	state.backendUrl = (stored.baseUrl || state.backendUrl).replace(/\/$/, "");
+	state.backendToken = stored.token || "";
+	$("baseUrl").value = state.backendUrl;
+	$("token").value = state.backendToken;
 	if (stored.selectedModel) state.selectedModel = stored.selectedModel;
 	if (stored.bindingMode) {
 		state.bindingMode = stored.bindingMode;
@@ -313,7 +373,7 @@ async function loadSettings() {
 async function saveSettings() {
 	const payload = {
 		baseUrl: baseUrl(),
-		token: $("token").value.trim(),
+		token: state.backendToken,
 		selectedModel: $("model").value || state.selectedModel,
 	};
 	await chrome.storage.local.set({
@@ -377,7 +437,7 @@ function disconnectEvents() {
 async function connectEvents() {
 	disconnectEvents();
 	const url = baseUrl();
-	const token = $("token").value.trim();
+	const token = state.backendToken;
 	if (!url || !token) {
 		state.connection = "unpaired";
 		setConnStatus("Not paired", "warn");
@@ -393,8 +453,8 @@ async function connectEvents() {
 		}
 		state.connection = "connected";
 		setConnStatus(
-			state.mode === "running" ? "Working" : state.mode === "paused" ? "Paused" : "Connected",
-			state.mode === "paused" || state.mode === "human_handoff" ? "warn" : "ok",
+			state.mode === "running" ? "Working" : state.mode === "paused" && !isManuallyStopped() ? "Paused" : "Connected",
+			(state.mode === "paused" && !isManuallyStopped()) || state.mode === "human_handoff" ? "warn" : "ok",
 		);
 		if (state.mode === "paused" || state.mode === "human_handoff") syncPausedBanner();
 		else hideInlineBanner();
@@ -434,6 +494,7 @@ function handleEvent(data) {
 		case "run_start":
 			state.currentRunId = data.runId ?? state.currentRunId;
 			state.mode = "running";
+			state.pauseReason = null;
 			state.chatInFlight = true;
 			if (!state.streamingAssistantEl) beginAssistantStream();
 			setWorkingStatus("Agent is working…");
@@ -502,7 +563,7 @@ function handleEvent(data) {
 
 async function refreshStatus() {
 	const url = baseUrl();
-	if (!url || !$("token").value.trim()) {
+	if (!url || !state.backendToken) {
 		state.connection = "unpaired";
 		setConnStatus("Not paired", "warn");
 		updateContextBar();
@@ -536,14 +597,16 @@ async function refreshStatus() {
 		else if (data.agentEnabled === true) state.agentEnabled = true;
 		if (data.bindingMode) {
 			state.bindingMode = data.bindingMode;
-			$("bindingMode").value = data.bindingMode;
+			if (!state.settingsDirty) $("bindingMode").value = data.bindingMode;
 		}
 		if (typeof data.bindingRevision === "number") state.bindingRevision = data.bindingRevision;
 		if (data.originPolicyMode) {
 			state.originPolicyMode = data.originPolicyMode;
 			$("allowAllSites").checked = data.originPolicyMode === "all_public_web";
+			if (!state.settingsDirty) $("siteAccess").value = data.originPolicyMode;
 		}
 		state.apiVersion = data.apiVersion ?? null;
+		state.pauseReason = data.pauseReason ?? null;
 		updateAgentSwitchUi();
 		updatePermissionUi();
 		if (!state.chatInFlight) {
@@ -555,8 +618,8 @@ async function refreshStatus() {
 		}
 		state.connection = "connected";
 		setConnStatus(
-			state.mode === "running" ? "Working" : state.mode === "paused" ? "Paused" : state.mode === "human_handoff" ? "Login" : "Connected",
-			state.mode === "paused" || state.mode === "human_handoff" ? "warn" : "ok",
+			state.mode === "running" ? "Working" : state.mode === "paused" && !isManuallyStopped() ? "Paused" : state.mode === "human_handoff" ? "Login" : "Connected",
+			(state.mode === "paused" && !isManuallyStopped()) || state.mode === "human_handoff" ? "warn" : "ok",
 		);
 		state.tabAttached = data.tabAttached === true;
 		if (!state.tabAttached && state.bindingMode === "follow_active" && state.connection === "connected") {
@@ -697,6 +760,11 @@ async function control(action, extra = {}) {
 			showInlineBanner(data.message ?? data.error ?? "Could not update browser settings.");
 			return false;
 		}
+		if (action === "pause") {
+			const stopped = await res.json();
+			state.mode = stopped.mode ?? state.mode;
+			state.pauseReason = stopped.pauseReason ?? null;
+		}
 		await refreshStatus();
 		return true;
 	} catch {
@@ -709,7 +777,80 @@ async function control(action, extra = {}) {
 	}
 }
 
+function renderSettingsForm() {
+	$("baseUrl").value = state.backendUrl;
+	$("token").value = state.backendToken;
+	$("bindingMode").value = state.bindingMode;
+	$("siteAccess").value = state.originPolicyMode;
+	state.settingsDirty = false;
+}
+
+function readSettingsForm() {
+	let url;
+	try { url = new URL($("baseUrl").value.trim()); } catch { throw new Error("Enter a valid backend URL."); }
+	if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash || url.pathname !== "/") {
+		throw new Error("Use an HTTP(S) backend address without a path.");
+	}
+	const binding = $("bindingMode").value;
+	const access = $("siteAccess").value;
+	if (!["follow_active", "pin_tab"].includes(binding)) throw new Error("Choose a binding mode.");
+	if (!["approved_only", "all_public_web"].includes(access)) throw new Error("Choose site access.");
+	return { url: url.origin, token: $("token").value.trim(), binding, access };
+}
+
+function setSettingsStatus(text, error = false) {
+	$("settingsStatus").textContent = text;
+	$("settingsStatus").dataset.error = String(error);
+}
+
+async function applySettingsForm() {
+	if (state.settingsApplying) return;
+	if (state.chatInFlight || state.mode === "running") {
+		setSettingsStatus("Stop the active turn first.", true);
+		return;
+	}
+	state.settingsApplying = true;
+	for (const id of ["saveConnect", "baseUrl", "token", "bindingMode", "siteAccess"]) $(id).disabled = true;
+	try {
+		const form = readSettingsForm();
+		const requestHeaders = { "Content-Type": "application/json", "X-Bot-Browser-Token": form.token };
+		const response = await fetch(`${form.url}/api/status`, { headers: requestHeaders, signal: AbortSignal.timeout(15000) });
+		if (!response.ok) throw new Error("Check backend address and token.");
+		const remote = await response.json();
+		if (!Number.isInteger(remote.apiVersion) || remote.apiVersion < 3 || !remote.originPolicyMode) throw new Error("Update the backend first.");
+		if (form.access === "all_public_web" && remote.originPolicyMode !== "all_public_web" &&
+			!confirm("Allow the agent to access all public sites, including signed-in pages?")) {
+			setSettingsStatus("Cancelled.");
+			return;
+		}
+		const changes = [
+			[remote.originPolicyMode !== form.access, { action: "set_origin_policy", originPolicyMode: form.access }],
+			[remote.bindingMode !== form.binding, { action: "set_binding_mode", mode: form.binding }],
+		];
+		for (const [changed, payload] of changes) {
+			if (!changed) continue;
+			const saved = await fetch(`${form.url}/api/control`, {
+				method: "POST", headers: requestHeaders, body: JSON.stringify(payload), signal: AbortSignal.timeout(15000),
+			});
+			if (!saved.ok) throw new Error("Save failed; some changes may have applied.");
+		}
+		state.backendUrl = form.url;
+		state.backendToken = form.token;
+		await refreshStatus();
+		await saveSettings();
+		renderSettingsForm();
+		setSettingsStatus("Saved.");
+		void connectEvents();
+	} catch (error) {
+		setSettingsStatus(error instanceof Error ? error.message : String(error), true);
+	} finally {
+		state.settingsApplying = false;
+		for (const id of ["saveConnect", "baseUrl", "token", "bindingMode", "siteAccess"]) $(id).disabled = false;
+	}
+}
+
 function openSettings(section) {
+	if (!state.settingsDirty) renderSettingsForm();
 	$("settingsPanel").hidden = false;
 	$("settingsBackdrop").hidden = false;
 	$("settingsBtn").setAttribute("aria-expanded", "true");
@@ -720,7 +861,9 @@ function openSettings(section) {
 	if (!section || section === "updates") {
 		refreshUpdateStatus(false);
 	}
-	$("settingsClose").focus();
+	void refreshTabs().catch(() => {});
+	const target = { browser: "tabList", permissions: "approveOrigin", updates: "checkUpdates" }[section] ?? "baseUrl";
+	$(target).focus();
 }
 
 function stopUpdatePoll() {
@@ -827,18 +970,51 @@ async function refreshUpdateStatus(fetchRemote = false) {
 }
 
 function closeSettings() {
+	state.settingsDirty = false;
 	$("settingsPanel").hidden = true;
 	$("settingsBackdrop").hidden = true;
 	$("settingsBtn").setAttribute("aria-expanded", "false");
 	stopUpdatePoll();
-	$("settingsBtn").focus();
+	focusComposer();
 }
 
 $("settingsBtn").addEventListener("click", () => openSettings());
 $("settingsClose").addEventListener("click", () => closeSettings());
 $("settingsBackdrop").addEventListener("click", () => closeSettings());
 
+function handleSettingsKeydown(e) {
+	if ($("settingsPanel").hidden || e.isComposing) return false;
+	if (e.key === "Escape") {
+		e.preventDefault();
+		closeSettings();
+		return true;
+	}
+	if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && !e.altKey) {
+		e.preventDefault();
+		if (!e.repeat) void applySettingsForm();
+		return true;
+	}
+	if (e.key !== "Tab" || e.ctrlKey || e.metaKey || e.altKey) return false;
+	const controls = [...$("settingsPanel").querySelectorAll('button:not([disabled]), input:not([disabled]):not([type="hidden"]), textarea:not([disabled]), select:not([disabled])')]
+		.filter((el) => el.getClientRects().length > 0);
+	const first = controls[0], last = controls[controls.length - 1];
+	if (!first) return false;
+	if ((e.shiftKey && document.activeElement === first) || (!e.shiftKey && document.activeElement === last) || !$("settingsPanel").contains(document.activeElement)) {
+		e.preventDefault();
+		(e.shiftKey ? last : first).focus();
+		return true;
+	}
+	return false;
+}
+
 document.addEventListener("keydown", (e) => {
+	if (handleSettingsKeydown(e)) return;
+	if (e.key === "Tab" && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey &&
+		!e.isComposing && $("settingsPanel").hidden && (state.mode === "running" || state.chatInFlight)) {
+		e.preventDefault();
+		if (!e.repeat) void stopAgent();
+		return;
+	}
 	if (e.key === "Escape" && !$("settingsPanel").hidden) {
 		e.preventDefault();
 		closeSettings();
@@ -850,7 +1026,10 @@ transcriptEl().addEventListener("scroll", () => {
 	if (state.userNearBottom) $("scrollToBottom").hidden = true;
 });
 
+new ResizeObserver(updateTurnSpacer).observe(transcriptEl());
+
 $("scrollToBottom").addEventListener("click", () => {
+	state.turnAnchor = null;
 	state.userNearBottom = true;
 	scrollTranscriptToBottom(true);
 });
@@ -860,12 +1039,15 @@ $("model").addEventListener("change", async () => {
 	await saveSettings();
 });
 
-$("saveConnect").addEventListener("click", async () => {
-	await saveSettings();
-	closeSettings();
-	await refreshStatus();
-	await connectEvents();
+$("settingsForm").addEventListener("submit", (e) => {
+	e.preventDefault();
+	void applySettingsForm();
 });
+for (const event of ["input", "change"]) {
+	$("settingsForm").addEventListener(event, (e) => {
+		if (["baseUrl", "token", "bindingMode", "siteAccess"].includes(e.target.id)) state.settingsDirty = true;
+	});
+}
 
 $("attachTabQuick").addEventListener("click", async () => {
 	openSettings("browser");
@@ -901,20 +1083,73 @@ $("allowAllSites").addEventListener("change", async (e) => {
 	await refreshStatus();
 });
 
-$("bindingMode").addEventListener("change", async () => {
-	state.bindingMode = $("bindingMode").value;
-	await saveSettings();
-	await control("set_binding_mode", { mode: state.bindingMode });
-	if (state.bindingMode === "follow_active") {
-		const win = await chrome.windows.getCurrent();
-		chrome.runtime.sendMessage({ type: "sync_active_tab", windowId: win.id });
+async function startNewChat() {
+	if (state.localActionInFlight || state.chatInFlight || state.mode === "running") {
+		showInlineBanner("Stop the current request before starting a new chat.");
+		return false;
 	}
-	await refreshStatus();
-});
+	if (state.connection !== "connected") {
+		showInlineBanner("Connect to the backend before starting a new chat.");
+		return false;
+	}
+	state.localActionInFlight = true;
+	state.chatInFlight = true;
+	updateComposerForMode();
+	try {
+		const res = await fetch(`${baseUrl()}/api/new-chat`, { method: "POST", headers: headers() });
+		if (!res.ok) throw new Error("reset_failed");
+		resetChatUi();
+		return true;
+	} catch {
+		showInlineBanner("Could not start a new chat. Wait for the current request to finish and try again.");
+		return false;
+	} finally {
+		state.localActionInFlight = false;
+		state.chatInFlight = false;
+		updateComposerForMode();
+	}
+}
+
+async function stopAgent() {
+	if (state.localActionInFlight) return false;
+	if (state.connection !== "connected") {
+		showInlineBanner("Connect to the backend to stop the agent.");
+		return false;
+	}
+	state.localActionInFlight = true;
+	try {
+		if (!await control("pause")) return false;
+		clearWorkingStatus();
+		syncPausedBanner();
+		updateComposerForMode();
+		return true;
+	} finally {
+		state.localActionInFlight = false;
+	}
+}
+
+async function runComposerCommand(message) {
+	const match = /^\/(new|stop|settings)(?:\s+(.*))?$/s.exec(message);
+	if (!match) return false;
+	if (match[2]?.trim()) {
+		showInlineBanner(`Usage: /${match[1]} (no arguments)`);
+		return true;
+	}
+	if (match[1] === "settings") {
+		if ($("message").value.trim() === message) $("message").value = "";
+		openSettings();
+		return true;
+	}
+	const ok = match[1] === "new" ? await startNewChat() : await stopAgent();
+	if (ok && $("message").value.trim() === message) $("message").value = "";
+	focusComposer();
+	return true;
+}
 
 $("composer").addEventListener("submit", async (e) => {
 	e.preventDefault();
-	if (state.chatInFlight || state.connection !== "connected") return;
+	if (await runComposerCommand($("message").value.trim())) return;
+	if (state.localActionInFlight || state.chatInFlight || state.connection !== "connected") return;
 	if (!state.agentEnabled) {
 		showInlineBanner("Agent is disabled. Turn the agent on to send requests.");
 		return;
@@ -1013,37 +1248,16 @@ $("composer").addEventListener("submit", async (e) => {
 	}
 });
 
-$("newChatBtn").addEventListener("click", async () => {
-	if ($("newChatBtn").disabled) return;
-	state.chatInFlight = true;
-	updateComposerForMode();
-	try {
-		const res = await fetch(`${baseUrl()}/api/new-chat`, { method: "POST", headers: headers() });
-		if (!res.ok) throw new Error("reset_failed");
-		resetChatUi();
-	} catch {
-		showInlineBanner("Could not start a new chat. Wait for the current request to finish and try again.");
-	} finally {
-		state.chatInFlight = false;
-		updateComposerForMode();
-	}
-});
+$("newChatBtn").addEventListener("click", () => { void startNewChat(); });
 
 $("message").addEventListener("keydown", (e) => {
-	if (e.key === "Enter" && !e.shiftKey) {
+	if (e.key === "Enter" && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
 		e.preventDefault();
 		$("composer").requestSubmit();
 	}
 });
 
-$("stopBtn").addEventListener("click", async () => {
-	clearWorkingStatus();
-	state.chatInFlight = false;
-	if (!await control("pause")) return;
-	state.mode = "paused";
-	syncPausedBanner();
-	updateComposerForMode();
-});
+$("stopBtn").addEventListener("click", () => { void stopAgent(); });
 $("resumeBtn").addEventListener("click", () => control("resume"));
 $("handoffBtn").addEventListener("click", () => control("human_handoff"));
 $("handoffDoneBtn").addEventListener("click", () => control("human_handoff_done", { confirmedSafe: true }));
@@ -1099,8 +1313,34 @@ globalThis.control = control;
 globalThis.openSettings = openSettings;
 globalThis.closeSettings = closeSettings;
 
+let panelWindowId = null;
+let panelWindowFocused = false;
+let composerFocusRequest = null;
+let windowFocusObservation = 0;
+async function syncNativeWindowFocus(forceActivation = false) {
+	const observation = ++windowFocusObservation;
+	try {
+		const win = await chrome.windows.getCurrent();
+		if (observation !== windowFocusObservation) return;
+		const wasFocused = panelWindowFocused;
+		panelWindowId = win.id;
+		panelWindowFocused = win.focused;
+		if (!panelWindowFocused) blurComposer();
+		else if (!wasFocused || forceActivation === true) return focusComposerOnActivation();
+	} catch { /* Closing/reloading a panel invalidates its Chrome context. */ }
+}
+void syncNativeWindowFocus();
+chrome.windows.onFocusChanged.addListener(() => syncNativeWindowFocus(true));
+// Some Linux WMs omit Chrome's focus-loss event when another application activates.
+// Sample only the local native window flag; DOM hasFocus() can remain true in a side panel.
+setInterval(syncNativeWindowFocus, 250);
+// DOM focus events also fire during scripted element.focus(); avoid a refocusing loop.
+window.addEventListener("blur", blurComposer);
+
 document.addEventListener("visibilitychange", () => {
-	if (document.visibilityState !== "visible") return;
+	if (document.visibilityState !== "visible") { blurComposer(); return; }
+	void syncNativeWindowFocus();
+	focusComposerOnActivation();
 	refreshStatus();
 	requestActiveTabSync();
 	connectEvents();
@@ -1116,6 +1356,7 @@ loadSettings().then(async () => {
 	await refreshStatus();
 	state.statusTimer = setInterval(refreshStatus, 3000);
 	await connectEvents();
+	focusComposerOnActivation();
 }).catch(() => {
 	state.connection = "offline";
 	setConnStatus("Offline", "err");

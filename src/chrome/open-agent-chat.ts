@@ -60,7 +60,7 @@ export async function findBundledExtensionId(
 	const base = cdpUrl(cdpPort);
 	if (!(await cdpHealthy(base))) return undefined;
 
-	const owned = browser ?? (await chromium.connectOverCDP(base));
+	const owned = browser ?? (await chromium.connectOverCDP(base, { noDefaults: true }));
 	const createdBrowser = !browser;
 	try {
 		const session = await owned.newBrowserCDPSession();
