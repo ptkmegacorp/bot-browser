@@ -40,6 +40,8 @@ Commands:
   focus-chrome         Shorthand: identify-chrome --focus
   restart              Full stack: backend + Agent Chrome + ensure-extension
   redeploy             build + restart-backend + ensure-extension (keeps Chrome if up)
+  update               git pull + npm install + build (+ sidecar if needed) + redeploy
+  update-status        Show local vs origin/main; pass --fetch to refresh from GitHub
 
 Environment: BOT_BROWSER_PORT, BOT_BROWSER_HOST, BOT_BROWSER_CHROME_EXECUTABLE,
              BOT_BROWSER_BROWSER_ENGINE (default anchortree; optional $ENGINE_ENV),
@@ -403,6 +405,39 @@ main() {
 				echo "bb: CDP down — run 'bb start-chrome' or 'bb restart' for full stack" >&2
 			fi
 			cmd_status
+			;;
+		update)
+			if [[ -f "${STATE_DIR}/update.lock" ]]; then
+				echo "bb: update already running (see ${STATE_DIR}/update.log)" >&2
+				exit 1
+			fi
+			echo "$$" >"${STATE_DIR}/update.lock"
+			bash "${REPO_ROOT}/scripts/bb-update.sh"
+			;;
+		update-status)
+			local fetch=0
+			[[ "${1:-}" == "--fetch" ]] && fetch=1
+			cd "$REPO_ROOT"
+			if [[ ! -d .git ]]; then
+				echo "bb: not a git clone" >&2
+				exit 1
+			fi
+			[[ "$fetch" == 1 ]] && git fetch origin
+			local branch head upstream behind dirty
+			branch="$(git rev-parse --abbrev-ref HEAD)"
+			head="$(git rev-parse --short HEAD)"
+			upstream="$(git rev-parse --abbrev-ref '@{upstream}' 2>/dev/null || echo origin/main)"
+			behind="$(git rev-list --count "HEAD..${upstream}" 2>/dev/null || echo 0)"
+			dirty="$(git status --porcelain | wc -l | tr -d ' ')"
+			echo "branch:   ${branch}"
+			echo "head:     ${head}"
+			echo "upstream: ${upstream}"
+			echo "behind:   ${behind}"
+			echo "dirty:    ${dirty} file(s)"
+			if [[ "$behind" -gt 0 ]]; then
+				echo "next:"
+				git log --oneline -3 "HEAD..${upstream}" | sed 's/^/  /'
+			fi
 			;;
 		*)
 			echo "bb: unknown command: ${cmd}" >&2

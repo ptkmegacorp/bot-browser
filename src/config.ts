@@ -40,6 +40,11 @@ export function stateDir(): string {
 	return join(dataDir(), "state");
 }
 
+/** Root of the bot-browser git clone (backend + extension sources). */
+export function repoRoot(): string {
+	return join(dirname(fileURLToPath(import.meta.url)), "..");
+}
+
 export function chromeExecutable(): string {
 	return process.env.BOT_BROWSER_CHROME_EXECUTABLE ?? "/usr/bin/google-chrome";
 }

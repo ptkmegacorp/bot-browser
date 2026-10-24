@@ -32,6 +32,7 @@ import {
 	sanitizeAssistantTextForUser,
 	toolActivityLabel,
 } from "./presentation.js";
+import { applyUpdate, getUpdateStatus } from "./update.js";
 
 async function applyOriginPolicyChange(
 	deps: ServerDeps,
@@ -211,6 +212,38 @@ export function createAppServer(deps: ServerDeps) {
 					attachedTargetId: boundId,
 					tabs: pages.map((p) => ({ targetId: p.id, url: p.url, title: p.title })),
 				});
+				return;
+			}
+
+			if (url.pathname === "/api/update/status") {
+				const auth = authorize(req);
+				if (!auth.ok) {
+					json(res, 401, { error: auth.reason });
+					return;
+				}
+				const fetchRemote = url.searchParams.get("fetch") === "1";
+				const status = await getUpdateStatus(fetchRemote);
+				json(res, 200, status);
+				return;
+			}
+
+			if (url.pathname === "/api/update/apply" && req.method === "POST") {
+				const auth = authorize(req);
+				if (!auth.ok) {
+					json(res, 401, { error: auth.reason });
+					return;
+				}
+				const result = await applyUpdate({
+					chatBusy: conversationBusy,
+					agentMode: deps.controller.getMode(),
+				});
+				if (!result.ok) {
+					const status =
+						result.error === "already_up_to_date" || result.error === "update_in_progress" ? 409 : 400;
+					json(res, status, result);
+					return;
+				}
+				json(res, 202, { ok: true, message: "Update started. The backend will restart when the pull finishes." });
 				return;
 			}
 
